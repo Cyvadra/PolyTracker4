@@ -186,6 +186,22 @@ func (c *Client) FetchTopHoldersByOutcome(ctx context.Context, conditionID strin
 		return cached, nil
 	}
 
+	out, err := c.fetchTopHoldersByOutcome(ctx, conditionID, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	c.storeTopHoldersCache(conditionID, out)
+	return out, nil
+}
+
+// FetchTopHoldersByOutcomeFresh bypasses the in-memory cache.
+// Monitor-style consumers (polling every second) should use this.
+func (c *Client) FetchTopHoldersByOutcomeFresh(ctx context.Context, conditionID string, limit int) (map[int][]Holder, error) {
+	return c.fetchTopHoldersByOutcome(ctx, conditionID, limit)
+}
+
+func (c *Client) fetchTopHoldersByOutcome(ctx context.Context, conditionID string, limit int) (map[int][]Holder, error) {
 	u := fmt.Sprintf("https://data-api.polymarket.com/holders?market=%s&limit=%d", url.QueryEscape(conditionID), limit)
 	var resp []holdersResponse
 	if err := c.getJSON(ctx, u, &resp); err != nil {
@@ -203,9 +219,6 @@ func (c *Client) FetchTopHoldersByOutcome(ctx context.Context, conditionID strin
 			})
 		}
 	}
-
-	c.storeTopHoldersCache(conditionID, out)
-
 	return out, nil
 }
 
@@ -229,7 +242,25 @@ func (c *Client) FetchLeaderboardAllTime(ctx context.Context, wallet string) (Le
 }
 
 func (c *Client) FetchUserPnLCurve1W(ctx context.Context, wallet string) ([]PnLPoint, error) {
-	u := fmt.Sprintf("https://user-pnl-api.polymarket.com/user-pnl?user_address=%s&interval=1w&fidelity=1h", url.QueryEscape(wallet))
+	return c.FetchUserPnLCurve(ctx, wallet, "1w", "1h")
+}
+
+// FetchUserPnLCurve fetches a user's PnL curve from the user-pnl API.
+// interval examples: 1w, 1m, all (depends on server support)
+// fidelity examples: 1h, 1m (depends on server support)
+func (c *Client) FetchUserPnLCurve(ctx context.Context, wallet string, interval string, fidelity string) ([]PnLPoint, error) {
+	if interval == "" {
+		interval = "1w"
+	}
+	if fidelity == "" {
+		fidelity = "1h"
+	}
+	u := fmt.Sprintf(
+		"https://user-pnl-api.polymarket.com/user-pnl?user_address=%s&interval=%s&fidelity=%s",
+		url.QueryEscape(wallet),
+		url.QueryEscape(interval),
+		url.QueryEscape(fidelity),
+	)
 	var resp []pnlPointResponse
 	if err := c.getJSON(ctx, u, &resp); err != nil {
 		return nil, err

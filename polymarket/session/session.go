@@ -10,8 +10,6 @@ import (
 
 	"github.com/0xNetuser/Polymarket-golang/polymarket"
 	"github.com/joho/godotenv"
-
-	"ptracker/marketws"
 )
 
 const defaultEnvPath = ".env"
@@ -25,7 +23,6 @@ type Options struct {
 type Account struct {
 	ClobClient    *polymarket.ClobClient
 	ApiCreds      *polymarket.ApiCreds
-	MarketCreds   marketws.Credentials
 	WalletAddress string
 	ChainID       int
 	CLOBHost      string
@@ -97,16 +94,9 @@ func NewAccount(ctx context.Context, opts Options) (*Account, error) {
 		creds = derived
 	}
 
-	marketCreds := marketws.Credentials{
-		APIKey:     creds.APIKey,
-		Secret:     creds.APISecret,
-		Passphrase: creds.APIPassphrase,
-	}
-
 	return &Account{
 		ClobClient:    client,
 		ApiCreds:      creds,
-		MarketCreds:   marketCreds,
 		WalletAddress: walletAddr,
 		ChainID:       chainID,
 		CLOBHost:      clobHost,
