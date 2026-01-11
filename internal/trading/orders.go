@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 
+	"ptracker/internal/utils"
+
 	polymarket_sdk "github.com/0xNetuser/Polymarket-golang/polymarket"
 )
 
@@ -19,6 +21,7 @@ type OrderType string
 
 const (
 	OrderTypeFOK OrderType = "FOK"
+	OrderTypeFAK OrderType = "FAK"
 	OrderTypeGTC OrderType = "GTC"
 )
 
@@ -54,10 +57,19 @@ func PlaceOrder(ctx context.Context, clob *polymarket_sdk.ClobClient, typ OrderT
 		return nil, fmt.Errorf("invalid size: %v", req.Size)
 	}
 
+	// Round price to 2 decimals and size to 4 decimals per Polymarket API requirements
+	price := utils.RoundPrice(req.Price)
+	size := utils.RoundSize(req.Size)
+
+	// Ensure size is still valid after rounding
+	if size <= 0 {
+		return nil, fmt.Errorf("size too small after rounding: %v -> %v", req.Size, size)
+	}
+
 	orderArgs := &polymarket_sdk.OrderArgs{
 		TokenID:    req.TokenID,
-		Price:      req.Price,
-		Size:       req.Size,
+		Price:      price,
+		Size:       size,
 		Side:       string(req.Side),
 		FeeRateBps: req.FeeRateBps,
 		Nonce:      0, // auto
@@ -73,10 +85,11 @@ func PlaceOrder(ctx context.Context, clob *polymarket_sdk.ClobClient, typ OrderT
 	switch typ {
 	case OrderTypeFOK:
 		return clob.PostOrder(signed, polymarket_sdk.OrderTypeFOK)
+	case OrderTypeFAK:
+		return clob.PostOrder(signed, polymarket_sdk.OrderTypeFAK)
 	case OrderTypeGTC:
 		return clob.PostOrder(signed, polymarket_sdk.OrderTypeGTC)
 	default:
 		return nil, fmt.Errorf("unsupported order type: %q", typ)
 	}
 }
-

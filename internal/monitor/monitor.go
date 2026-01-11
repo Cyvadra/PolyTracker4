@@ -19,6 +19,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"ptracker/internal/analysis"
 	"ptracker/internal/cache"
 	"ptracker/internal/db"
 	"ptracker/internal/leaderboard"
@@ -53,6 +54,10 @@ type Config struct {
 	// API rate limits.
 	ClientConcurrency int
 	ClientQPS         float64
+
+	// Trading integration
+	Trader     *analysis.LiveTrader
+	TradingCfg *analysis.Config
 }
 
 func resolveSlug(input string, now time.Time) string {
@@ -201,6 +206,15 @@ func monitorSlug(ctx context.Context, cfg Config, gdb *gorm.DB, api *marketapi.C
 		return fmt.Errorf("market is not binary; outcomes=%d tokens=%d", len(market.Outcomes), len(market.ClobTokenIDs))
 	}
 
+	// Set market info on trader if enabled
+	if cfg.Trader != nil {
+		cfg.Trader.SetMarket(market.Slug, market.ClobTokenIDs[0], market.ClobTokenIDs[1])
+		logger.Info("trading enabled for market",
+			"tokenIDUp", market.ClobTokenIDs[0],
+			"tokenIDDown", market.ClobTokenIDs[1],
+		)
+	}
+
 	state := leaderboard.NewState()
 	userSharpeCache := cache.NewUserSharpeCache(gdb, cfg.SharpeCacheTTL)
 	userSharpeCache.Interval = cfg.SharpeInterval
@@ -251,6 +265,27 @@ func monitorSlug(ctx context.Context, cfg Config, gdb *gorm.DB, api *marketapi.C
 	cleanup := func(err error) error {
 		slugCancel()
 		wg.Wait()
+
+		// Force close any open position on shutdown
+		if cfg.Trader != nil {
+			priceUp := lastPriceUp.Load().(float64)
+			priceDown := lastPriceDown.Load().(float64)
+			vwUp := lastVWUp.Load().(float64)
+			vwDown := lastVWDown.Load().(float64)
+
+			finalSnapshot := analysis.Snapshot{
+				CreatedAt:    time.Now().UTC(),
+				SlugName:     market.Slug,
+				PriceUp:      priceUp,
+				PriceDown:    priceDown,
+				VWSharpeUp:   vwUp,
+				VWSharpeDown: vwDown,
+			}
+			if closeErr := cfg.Trader.ForceClosePosition(context.Background(), finalSnapshot); closeErr != nil {
+				logger.Warn("failed to force close position on shutdown", "err", closeErr)
+			}
+		}
+
 		return err
 	}
 
@@ -389,6 +424,21 @@ func monitorSlug(ctx context.Context, cfg Config, gdb *gorm.DB, api *marketapi.C
 				if err := gdb.WithContext(slugCtx).Create(&row).Error; err != nil {
 					logger.Warn("persist snapshot failed", "err", err)
 				}
+
+				// Process snapshot for trading signals
+				if cfg.Trader != nil {
+					snapshot := analysis.Snapshot{
+						CreatedAt:    time.Now().UTC(),
+						SlugName:     market.Slug,
+						PriceUp:      priceUp,
+						PriceDown:    priceDown,
+						VWSharpeUp:   vwUp,
+						VWSharpeDown: vwDown,
+					}
+					if err := cfg.Trader.ProcessSnapshot(slugCtx, snapshot); err != nil {
+						logger.Warn("trading signal processing failed", "err", err)
+					}
+				}
 			}
 		}
 	}()
@@ -414,6 +464,20 @@ func monitorSlug(ctx context.Context, cfg Config, gdb *gorm.DB, api *marketapi.C
 			fmt.Printf("VWSharpe: up=%s down=%s | ws_applied=%d | baseline_hash=%s\n",
 				fmtFloatMaybe(vwUp), fmtFloatMaybe(vwDown), wsApplied.Load(), state.BaselineHash(),
 			)
+
+			// Print trading status if enabled
+			if cfg.Trader != nil {
+				pos := cfg.Trader.GetPosition()
+				summary := cfg.Trader.Summary()
+				if pos != nil {
+					fmt.Printf("Position: %s @ %.4f (opened: %s)\n",
+						pos.Side, pos.OpenFillPrice, pos.OpenedAt.Format("15:04:05"))
+				} else {
+					fmt.Println("Position: FLAT")
+				}
+				fmt.Printf("Trading: trades=%d wins=%d losses=%d pnl=%+.4f\n",
+					summary.Trades, summary.Wins, summary.Losses, summary.TotalPnL)
+			}
 
 			printTopHolders(os.Stdout, market.Outcomes, state, cfg.TopNToPrint)
 		}

@@ -38,3 +38,5 @@ analysis_out/
 bin/
 *.csv
 *.json
+output/
+monitor

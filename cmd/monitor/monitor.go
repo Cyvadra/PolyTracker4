@@ -9,7 +9,9 @@ import (
 	"syscall"
 	"time"
 
+	"ptracker/internal/analysis"
 	"ptracker/internal/monitor"
+	"ptracker/polymarket/session"
 )
 
 func main() {
@@ -26,6 +28,28 @@ func main() {
 		curveSteps        = flag.Int("sharpe-steps", 10_000, "number of return steps used to compute sharpe")
 		clientConcurrency = flag.Int("client-concurrency", 8, "max concurrent API requests")
 		clientQPS         = flag.Float64("client-qps", 8, "API QPS limit")
+
+		// Live trading flags
+		enableTrading    = flag.Bool("trade", false, "enable live trading")
+		dryRun           = flag.Bool("dry-run", false, "dry run mode (no actual orders)")
+		positionNotional = flag.Float64("position-size", 5.0, "position notional size in USD")
+		slippage         = flag.Float64("slippage", 0.01, "slippage for order fills")
+		envPath          = flag.String("env", ".env", "path to .env file for trading credentials")
+
+		// Trading strategy thresholds (override defaults)
+		openDiffCross           = flag.Float64("open-diff-cross", 0.9, "vwsharpe diff threshold for cross rule")
+		openDiffExtreme         = flag.Float64("open-diff-extreme", -2.0, "vwsharpe diff threshold for extreme rule")
+		openVWSharpeThreshCheap = flag.Float64("open-vwsharpe-cheap", 1.5, "vwsharpe threshold for cheap rule")
+		closeVWSharpeDrop       = flag.Float64("close-vwsharpe-drop", 0.2, "fractional drop to trigger close")
+		openSecsBeforeExpiry    = flag.Int("open-secs-before-expiry", 150, "seconds before expiry to stop opening")
+		closeSecsBeforeExpiry   = flag.Int("close-secs-before-expiry", 90, "seconds before expiry to close")
+
+		// Rule toggles
+		enableRuleCross        = flag.Bool("rule-cross", true, "enable cross rule")
+		enableRuleExtreme      = flag.Bool("rule-extreme", true, "enable extreme rule")
+		enableRuleCheap        = flag.Bool("rule-cheap", true, "enable cheap rule")
+		enableRuleVWSharpeJump = flag.Bool("rule-vwsharpe-jump", true, "enable vwsharpe jump rule")
+		enableRuleCloseDiff    = flag.Bool("rule-close-diff", false, "enable diff flip close rule")
 	)
 	flag.Parse()
 
@@ -36,6 +60,40 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	// Build trading config
+	tradingCfg := analysis.DefaultConfig()
+	tradingCfg.PositionNotionalUSD = *positionNotional
+	tradingCfg.Slippage = *slippage
+	tradingCfg.OpenDiffCross = *openDiffCross
+	tradingCfg.OpenDiffExtreme = *openDiffExtreme
+	tradingCfg.OpenVWSharpeThreshCheap = *openVWSharpeThreshCheap
+	tradingCfg.CloseSideVWSharpeDropFrac = *closeVWSharpeDrop
+	tradingCfg.OpenSecondsBeforeExpiry = time.Duration(*openSecsBeforeExpiry) * time.Second
+	tradingCfg.CloseSecondsBeforeExpiry = time.Duration(*closeSecsBeforeExpiry) * time.Second
+	tradingCfg.EnableRuleCross = *enableRuleCross
+	tradingCfg.EnableRuleExtreme = *enableRuleExtreme
+	tradingCfg.EnableRuleCheap = *enableRuleCheap
+	tradingCfg.EnableRuleVWSharpeJump = *enableRuleVWSharpeJump
+	tradingCfg.EnableRuleCloseDiffFlip = *enableRuleCloseDiff
+
+	// Initialize trading session if trading is enabled
+	var trader *analysis.LiveTrader
+	if *enableTrading {
+		if !*dryRun {
+			// Load trading credentials
+			account, err := session.NewAccount(ctx, session.Options{EnvPath: *envPath})
+			if err != nil {
+				slog.Error("failed to load trading account", "err", err)
+				os.Exit(2)
+			}
+			trader = analysis.NewLiveTrader(tradingCfg, account.ClobClient, slog.Default(), false)
+			slog.Info("live trading enabled", "wallet", account.WalletAddress)
+		} else {
+			trader = analysis.NewLiveTrader(tradingCfg, nil, slog.Default(), true)
+			slog.Info("dry-run trading enabled")
+		}
+	}
 
 	if err := monitor.Run(ctx, monitor.Config{
 		Slug:                   *slug,
@@ -50,8 +108,26 @@ func main() {
 		SharpeSteps:            *curveSteps,
 		ClientConcurrency:      *clientConcurrency,
 		ClientQPS:              *clientQPS,
+
+		// Trading integration
+		Trader:     trader,
+		TradingCfg: &tradingCfg,
 	}); err != nil {
 		slog.Error("monitor exited", "err", err)
 		os.Exit(1)
+	}
+
+	// Print trading summary on exit
+	if trader != nil {
+		summary := trader.Summary()
+		slog.Info("trading summary",
+			"trades", summary.Trades,
+			"wins", summary.Wins,
+			"losses", summary.Losses,
+			"winRate", summary.WinRate,
+			"totalPnL", summary.TotalPnL,
+			"avgPnL", summary.AvgPnL,
+			"hasOpenPosition", summary.HasOpen,
+		)
 	}
 }
