@@ -16,5 +16,14 @@ func RoundPrice(price float64) float64 {
 
 // RoundSize rounds size to the nearest integer (Polymarket requirement for taker amount)
 func RoundSize(size float64) float64 {
-	return math.Round(size)
+	n := RoundToDecimals(size, 0)
+	if n < 5 {
+		n = 5
+	}
+	return n
+}
+
+func RoundSizeForSell(size float64) float64 {
+	n := RoundToDecimals(size, 2)
+	return n
 }

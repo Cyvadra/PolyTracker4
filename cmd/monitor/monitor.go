@@ -46,7 +46,7 @@ func main() {
 
 		// Rule toggles
 		enableRuleCross        = flag.Bool("rule-cross", true, "enable cross rule")
-		enableRuleExtreme      = flag.Bool("rule-extreme", true, "enable extreme rule")
+		enableRuleExtreme      = flag.Bool("rule-extreme", false, "enable extreme rule")
 		enableRuleCheap        = flag.Bool("rule-cheap", true, "enable cheap rule")
 		enableRuleVWSharpeJump = flag.Bool("rule-vwsharpe-jump", true, "enable vwsharpe jump rule")
 		enableRuleCloseDiff    = flag.Bool("rule-close-diff", false, "enable diff flip close rule")
@@ -79,6 +79,7 @@ func main() {
 
 	// Initialize trading session if trading is enabled
 	var trader *analysis.LiveTrader
+	var walletAddress string
 	if *enableTrading {
 		if !*dryRun {
 			// Load trading credentials
@@ -88,6 +89,7 @@ func main() {
 				os.Exit(2)
 			}
 			trader = analysis.NewLiveTrader(tradingCfg, account.ClobClient, slog.Default(), false)
+			walletAddress = account.WalletAddress
 			slog.Info("live trading enabled", "wallet", account.WalletAddress)
 		} else {
 			trader = analysis.NewLiveTrader(tradingCfg, nil, slog.Default(), true)
@@ -110,8 +112,9 @@ func main() {
 		ClientQPS:              *clientQPS,
 
 		// Trading integration
-		Trader:     trader,
-		TradingCfg: &tradingCfg,
+		Trader:        trader,
+		TradingCfg:    &tradingCfg,
+		WalletAddress: walletAddress,
 	}); err != nil {
 		slog.Error("monitor exited", "err", err)
 		os.Exit(1)

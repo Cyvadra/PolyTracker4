@@ -56,8 +56,9 @@ type Config struct {
 	ClientQPS         float64
 
 	// Trading integration
-	Trader     *analysis.LiveTrader
-	TradingCfg *analysis.Config
+	Trader        *analysis.LiveTrader
+	TradingCfg    *analysis.Config
+	WalletAddress string // Wallet address for position management
 }
 
 func resolveSlug(input string, now time.Time) string {
@@ -208,11 +209,23 @@ func monitorSlug(ctx context.Context, cfg Config, gdb *gorm.DB, api *marketapi.C
 
 	// Set market info on trader if enabled
 	if cfg.Trader != nil {
+		// Set API client for position management
+		if cfg.WalletAddress != "" {
+			cfg.Trader.SetAPI(api, cfg.WalletAddress)
+		}
 		cfg.Trader.SetMarket(market.Slug, market.ClobTokenIDs[0], market.ClobTokenIDs[1])
 		logger.Info("trading enabled for market",
 			"tokenIDUp", market.ClobTokenIDs[0],
 			"tokenIDDown", market.ClobTokenIDs[1],
+			"walletAddress", cfg.WalletAddress,
 		)
+
+		// Sync initial positions from API
+		if cfg.WalletAddress != "" {
+			if err := cfg.Trader.SyncPositionsFromAPI(ctx); err != nil {
+				logger.Warn("initial position sync failed", "err", err)
+			}
+		}
 	}
 
 	state := leaderboard.NewState()

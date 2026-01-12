@@ -40,3 +40,4 @@ bin/
 *.json
 output/
 monitor
+*.sqlite

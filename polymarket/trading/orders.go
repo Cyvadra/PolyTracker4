@@ -34,7 +34,15 @@ type PlaceOrderRequest struct {
 	FeeRateBps int
 }
 
-func PlaceOrder(ctx context.Context, clob *polymarket_sdk.ClobClient, typ OrderType, req PlaceOrderRequest) (*polymarket_sdk.PostOrderResult, error) {
+type OrderResult struct {
+	Success      bool
+	OrderID      string
+	FilledSize   float64
+	AveragePrice float64
+	Raw          *polymarket_sdk.PostOrderResult
+}
+
+func PlaceOrder(ctx context.Context, clob *polymarket_sdk.ClobClient, typ OrderType, req PlaceOrderRequest) (*OrderResult, error) {
 	if clob == nil {
 		return nil, fmt.Errorf("clob client is nil")
 	}
@@ -57,9 +65,14 @@ func PlaceOrder(ctx context.Context, clob *polymarket_sdk.ClobClient, typ OrderT
 		return nil, fmt.Errorf("invalid size: %v", req.Size)
 	}
 
-	// Round price to 2 decimals and size to 4 decimals per Polymarket API requirements
+	// Round price to 2 decimals and size to integer per Polymarket API requirements
 	price := utils.RoundPrice(req.Price)
-	size := utils.RoundSize(req.Size)
+	var size float64
+	if req.Side == Sell {
+		size = utils.RoundSizeForSell(req.Size)
+	} else {
+		size = utils.RoundSize(req.Size)
+	}
 
 	// Ensure size is still valid after rounding
 	if size <= 0 {
@@ -82,14 +95,24 @@ func PlaceOrder(ctx context.Context, clob *polymarket_sdk.ClobClient, typ OrderT
 		return nil, fmt.Errorf("create order: %w", err)
 	}
 
+	var rawResult *polymarket_sdk.PostOrderResult
 	switch typ {
 	case OrderTypeFOK:
-		return clob.PostOrder(signed, polymarket_sdk.OrderTypeFOK)
+		rawResult, err = clob.PostOrder(signed, polymarket_sdk.OrderTypeFOK)
 	case OrderTypeFAK:
-		return clob.PostOrder(signed, polymarket_sdk.OrderTypeFAK)
+		rawResult, err = clob.PostOrder(signed, polymarket_sdk.OrderTypeFAK)
 	case OrderTypeGTC:
-		return clob.PostOrder(signed, polymarket_sdk.OrderTypeGTC)
+		rawResult, err = clob.PostOrder(signed, polymarket_sdk.OrderTypeGTC)
 	default:
 		return nil, fmt.Errorf("unsupported order type: %q", typ)
 	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return &OrderResult{
+		Success: rawResult != nil,
+		Raw:     rawResult,
+	}, nil
 }
