@@ -45,22 +45,24 @@ func OpenRuleCross(prev, curr Snapshot, cfg Config) (Side, string, bool) {
 }
 
 // OpenRuleExtreme implements the extreme condition rule for opening positions.
-// - If vwsharpe_diff >= OpenDiffExtreme and price_up in range => open DOWN (contrarian)
-// - If vwsharpe_diff <= -OpenDiffExtreme and price_down in range => open UP (contrarian)
+// - If vw_sharpe_up > OpenDiffBase and vwsharpe_diff >= OpenDiffExtreme and price_up in range => open UP
+// - If vw_sharpe_down < -OpenDiffBase and vwsharpe_diff <= -OpenDiffExtreme and price_down in range => open DOWN
 func OpenRuleExtreme(curr Snapshot, cfg Config) (Side, string, bool) {
 	d := curr.VWSharpeDiff()
+	sup := curr.VWSharpeUp
+	sdown := curr.VWSharpeDown
 
-	if d >= cfg.OpenDiffExtreme &&
+	if sup > cfg.OpenDiffBase && d >= cfg.OpenDiffExtreme &&
 		cfg.OpenPriceMin2 <= curr.PriceUp && curr.PriceUp <= cfg.OpenPriceMax2 {
-		return SideDown, fmt.Sprintf(
+		return SideUp, fmt.Sprintf(
 			"open_rule_extreme: diff=%.3f >= %.2f and price_up=%.3f in [%.2f,%.2f]",
 			d, cfg.OpenDiffExtreme, curr.PriceUp, cfg.OpenPriceMin2, cfg.OpenPriceMax2,
 		), true
 	}
 
-	if d <= -cfg.OpenDiffExtreme &&
+	if sdown < -cfg.OpenDiffBase && d <= -cfg.OpenDiffExtreme &&
 		cfg.OpenPriceMin2 <= curr.PriceDown && curr.PriceDown <= cfg.OpenPriceMax2 {
-		return SideUp, fmt.Sprintf(
+		return SideDown, fmt.Sprintf(
 			"open_rule_extreme: diff=%.3f <= %.2f and price_down=%.3f in [%.2f,%.2f]",
 			d, -cfg.OpenDiffExtreme, curr.PriceDown, cfg.OpenPriceMin2, cfg.OpenPriceMax2,
 		), true

@@ -10,8 +10,8 @@ type Config struct {
 	Slippage            float64 // applies on both open and close
 
 	// Data hygiene
-	IgnoreIfPriceZeroOrNaN   bool
-	IgnoreIfVWSharpeNaN      bool
+	IgnoreIfPriceZeroOrNaN bool
+	IgnoreIfVWSharpeNaN    bool
 
 	// Open Rule: Cross
 	EnableRuleCross bool
@@ -22,28 +22,29 @@ type Config struct {
 	// Open Rule: Extreme
 	EnableRuleExtreme bool
 	OpenDiffExtreme   float64
+	OpenDiffBase      float64 // vw_sharpe threshold on the side we're opening
 	OpenPriceMin2     float64
 	OpenPriceMax2     float64
 
 	// Open Rule: Cheap
-	EnableRuleCheap          bool
-	OpenVWSharpeThreshCheap  float64
-	OpenPriceMin3            float64
-	OpenPriceMax3            float64
+	EnableRuleCheap         bool
+	OpenVWSharpeThreshCheap float64
+	OpenPriceMin3           float64
+	OpenPriceMax3           float64
 
 	// Open Rule: VWSharpe Jump
-	EnableRuleVWSharpeJump   bool
-	OpenVWSharpeJumpDiffMin  float64
-	OpenVWSharpeJumpMin      float64 // vw_sharpe_side_current - vw_sharpe_side_prev > this
-	OpenPriceMin4            float64
-	OpenPriceMax4            float64
+	EnableRuleVWSharpeJump  bool
+	OpenVWSharpeJumpDiffMin float64
+	OpenVWSharpeJumpMin     float64 // vw_sharpe_side_current - vw_sharpe_side_prev > this
+	OpenPriceMin4           float64
+	OpenPriceMax4           float64
 
 	// Time constraints
-	OpenSecondsBeforeExpiry  time.Duration // don't open if less than this to expiry
+	OpenSecondsBeforeExpiry time.Duration // don't open if less than this to expiry
 
 	// Close Rule: Diff Flip
-	EnableRuleCloseDiffFlip  bool
-	CloseDiffFlip            float64 // if diff crosses against your side
+	EnableRuleCloseDiffFlip bool
+	CloseDiffFlip           float64 // if diff crosses against your side
 
 	// Close Rule: Side VWSharpe Drop
 	CloseSideVWSharpeDropFrac float64 // fraction drop vs open vw_sharpe on holding side
@@ -72,9 +73,10 @@ func DefaultConfig() Config {
 
 		// Open Rule: Extreme
 		EnableRuleExtreme: true,
-		OpenDiffExtreme:   -2,
+		OpenDiffExtreme:   0.9,
+		OpenDiffBase:      0.9,
 		OpenPriceMin2:     0.01,
-		OpenPriceMax2:     0.38,
+		OpenPriceMax2:     0.9,
 
 		// Open Rule: Cheap
 		EnableRuleCheap:         true,

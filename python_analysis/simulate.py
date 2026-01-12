@@ -53,10 +53,11 @@ OPEN_DIFF_CROSS = 0.9  # crossing threshold
 OPEN_PRICE_MIN_1 = 0.5
 OPEN_PRICE_MAX_1 = 0.99
 
-ENABLE_RULE_EXTREME = False
-OPEN_DIFF_EXTREME = -2
-OPEN_PRICE_MIN_2 = 0.1
-OPEN_PRICE_MAX_2 = 0.38
+ENABLE_RULE_EXTREME = True
+OPEN_DIFF_EXTREME = 0.9
+OPEN_DIFF_BASE=0.9
+OPEN_PRICE_MIN_2 = 0.01
+OPEN_PRICE_MAX_2 = 0.9
 
 ENABLE_RULE_CHEAP = True
 OPEN_VWSHARPE_THRED_CHEAP = 1.5
@@ -68,13 +69,13 @@ OPEN_VWSHARPE_JUMP_DIFF_MIN = 0.8
 OPEN_VWSHARPE_JUMP_MIN = 0.01  # vw_sharpe_side_current - vw_sharpe_side_prev > this
 OPEN_PRICE_MIN_4 = 0.5
 OPEN_PRICE_MAX_4 = 0.95
-OPEN_SECONDS_BEFORE_EXPIRY = 180  # don't open if less than this many seconds to expiry
+OPEN_SECONDS_BEFORE_EXPIRY = 240  # don't open if less than this many seconds to expiry
 
 # Close thresholds
 ENABLE_RULE_CLOSE_DIFF_FLIP = False
 CLOSE_DIFF_FLIP = 0.05  # if diff crosses against your side (strict sign check around 0)
 CLOSE_SIDE_VWSHARPE_DROP_FRAC = 0.2  # 100*this% drop vs open vw_sharpe on holding side
-CLOSE_SECONDS_BEFORE_EXPIRY = 180
+CLOSE_SECONDS_BEFORE_EXPIRY = 100
 
 # Plotting
 PLOT_DPI = 160
@@ -273,12 +274,14 @@ def open_rule_extreme(snapshot_curr: Snapshot) -> Tuple[Optional[str], str]:
     - If vwsharpe_diff <= -OPEN_DIFF_EXTREME and OPEN_PRICE_MIN_2 <= price_down <= OPEN_PRICE_MAX_2 => open DOWN
     """
     d = snapshot_curr.vwsharpe_diff
-    if d >= OPEN_DIFF_EXTREME and OPEN_PRICE_MIN_2 <= snapshot_curr.price_up <= OPEN_PRICE_MAX_2:
-        return "DOWN", (
+    sup = snapshot_curr.vw_sharpe_up
+    sdown = snapshot_curr.vw_sharpe_down
+    if sup > OPEN_DIFF_BASE and d >= OPEN_DIFF_EXTREME and OPEN_PRICE_MIN_2 <= snapshot_curr.price_up <= OPEN_PRICE_MAX_2:
+        return "UP", (
             f"open_rule_extreme: diff={d:.3f}>= {OPEN_DIFF_EXTREME:.2f} and price_up={snapshot_curr.price_up:.3f} in [{OPEN_PRICE_MIN_2:.2f},{OPEN_PRICE_MAX_2:.2f}]"
         )
-    if d <= -OPEN_DIFF_EXTREME and OPEN_PRICE_MIN_2 <= snapshot_curr.price_down <= OPEN_PRICE_MAX_2:
-        return "UP", (
+    if sdown < -OPEN_DIFF_BASE and d <= -OPEN_DIFF_EXTREME and OPEN_PRICE_MIN_2 <= snapshot_curr.price_down <= OPEN_PRICE_MAX_2:
+        return "DOWN", (
             f"open_rule_extreme: diff={d:.3f}<= {-OPEN_DIFF_EXTREME:.2f} and price_down={snapshot_curr.price_down:.3f} in [{OPEN_PRICE_MIN_2:.2f},{OPEN_PRICE_MAX_2:.2f}]"
         )
     return None, ""
@@ -476,6 +479,17 @@ def fill_sell_price(mark_price: float) -> float:
 def get_mark_price(snapshot: Snapshot, side: str) -> float:
     return snapshot.price_up if side == "UP" else snapshot.price_down
 
+def get_mark_price_end_of_event(snapshot: Snapshot, side: str) -> float:
+    if side == "UP":
+        if snapshot.price_up > 50:
+            return snapshot.price_up
+        else:
+            return 0.0
+    else:
+        if snapshot.price_down > 50:
+            return snapshot.price_down
+        else:
+            return 0.0
 
 def log(msg: str) -> None:
     print(msg, flush=True)
@@ -511,7 +525,7 @@ def run_backtest(
         # If slug changes while holding, close at the latest price of the current slug (prev snapshot).
         if position is not None and curr.slug_name != position.slug_name:
             close_at = prev
-            mark = get_mark_price(close_at, position.side)
+            mark = get_mark_price_end_of_event(close_at, position.side)
             close_fill = fill_sell_price(mark)
             proceeds = position.qty * close_fill
             cash += proceeds
