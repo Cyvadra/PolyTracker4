@@ -8,7 +8,9 @@ type HolderShares struct {
 }
 
 // ValueWeightedSharpe computes a value-weighted sharpe:
-//   sum_i (value_i * sharpe_i) / sum_i (value_i)
+//
+//	sum_i (value_i * sharpe_i) / sum_i (value_i)
+//
 // where value_i = shares_i * price.
 func ValueWeightedSharpe(holders []HolderShares, price float64, sharpeByWallet map[string]float64) (float64, bool) {
 	if price <= 0 {
@@ -37,4 +39,3 @@ func ValueWeightedSharpe(holders []HolderShares, price float64, sharpeByWallet m
 	}
 	return num / den, true
 }
-
