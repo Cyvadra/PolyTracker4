@@ -53,11 +53,6 @@ func SharpeFromCurve(points []float64, maxSteps int) (float64, bool) {
 		return SharpeMedian, false
 	}
 
-	// If sum of absolute changes < 200, insufficient activity -> return median Sharpe.
-	if absChangeSum < amountMinimum {
-		return SharpeMedian, true
-	}
-
 	// If the curve is almost constant, treat as invalid.
 	if changes < int(math.Max(8, float64(len(rets))/200)) {
 		return SharpeMedian, false
@@ -84,6 +79,13 @@ func SharpeFromCurve(points []float64, maxSteps int) (float64, bool) {
 
 	// Scale by sqrt(N) so Sharpe is comparable across different step counts.
 	sharpe := (mean / std) * math.Sqrt(float64(len(rets)))
+
+	// If sum of absolute changes < amountMinimum, insufficient activity
+	if absChangeSum < amountMinimum {
+		diff := sharpe - SharpeMedian
+		ratio := absChangeSum / amountMinimum // 0 ~ 1
+		sharpe = SharpeMedian + diff*ratio    // 差值按比例缩小
+	}
 
 	// Clamp to valid bounds.
 	if sharpe < SharpeMin {
