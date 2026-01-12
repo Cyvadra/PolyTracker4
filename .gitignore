@@ -39,5 +39,5 @@ bin/
 *.csv
 *.json
 output/
-monitor
+bin/
 *.sqlite

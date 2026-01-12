@@ -38,7 +38,8 @@ func main() {
 
 		// Trading strategy thresholds (override defaults)
 		openDiffCross           = flag.Float64("open-diff-cross", 0.9, "vwsharpe diff threshold for cross rule")
-		openDiffExtreme         = flag.Float64("open-diff-extreme", -2.0, "vwsharpe diff threshold for extreme rule")
+		openDiffExtreme         = flag.Float64("open-diff-extreme", 0.9, "vwsharpe diff threshold for extreme rule")
+		openDiffBase            = flag.Float64("open-diff-base", 0.9, "vwsharpe threshold on the side for extreme rule")
 		openVWSharpeThreshCheap = flag.Float64("open-vwsharpe-cheap", 1.5, "vwsharpe threshold for cheap rule")
 		closeVWSharpeDrop       = flag.Float64("close-vwsharpe-drop", 0.2, "fractional drop to trigger close")
 		openSecsBeforeExpiry    = flag.Int("open-secs-before-expiry", 150, "seconds before expiry to stop opening")
@@ -46,7 +47,7 @@ func main() {
 
 		// Rule toggles
 		enableRuleCross        = flag.Bool("rule-cross", true, "enable cross rule")
-		enableRuleExtreme      = flag.Bool("rule-extreme", false, "enable extreme rule")
+		enableRuleExtreme      = flag.Bool("rule-extreme", true, "enable extreme rule")
 		enableRuleCheap        = flag.Bool("rule-cheap", true, "enable cheap rule")
 		enableRuleVWSharpeJump = flag.Bool("rule-vwsharpe-jump", true, "enable vwsharpe jump rule")
 		enableRuleCloseDiff    = flag.Bool("rule-close-diff", false, "enable diff flip close rule")
@@ -67,6 +68,7 @@ func main() {
 	tradingCfg.Slippage = *slippage
 	tradingCfg.OpenDiffCross = *openDiffCross
 	tradingCfg.OpenDiffExtreme = *openDiffExtreme
+	tradingCfg.OpenDiffBase = *openDiffBase
 	tradingCfg.OpenVWSharpeThreshCheap = *openVWSharpeThreshCheap
 	tradingCfg.CloseSideVWSharpeDropFrac = *closeVWSharpeDrop
 	tradingCfg.OpenSecondsBeforeExpiry = time.Duration(*openSecsBeforeExpiry) * time.Second
