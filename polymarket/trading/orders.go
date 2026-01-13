@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 
 	"ptracker/internal/utils"
 
@@ -115,4 +116,129 @@ func PlaceOrder(ctx context.Context, clob *polymarket_sdk.ClobClient, typ OrderT
 		Success: rawResult != nil,
 		Raw:     rawResult,
 	}, nil
+}
+
+// OrderStatus represents the status of an order
+type OrderStatus string
+
+const (
+	OrderStatusLive     OrderStatus = "LIVE"     // Order is active on the book
+	OrderStatusMatched  OrderStatus = "MATCHED"  // Order fully filled
+	OrderStatusCanceled OrderStatus = "CANCELED" // Order was canceled
+	OrderStatusDelayed  OrderStatus = "DELAYED"  // Order is delayed
+	OrderStatusUnknown  OrderStatus = "UNKNOWN"  // Unknown status
+)
+
+// QueryOrderResult contains the status and fill information of an order
+type QueryOrderResult struct {
+	OrderID       string
+	Status        OrderStatus
+	OriginalSize  float64 // Original order size
+	SizeMatched   float64 // Amount filled
+	Price         float64 // Order price
+	Side          string  // BUY or SELL
+	TokenID       string  // Asset token ID
+	IsFilled      bool    // True if fully filled
+	IsPartialFill bool    // True if partially filled
+	IsLive        bool    // True if order is still active
+}
+
+// QueryOrder retrieves the current status of a GTC/GTD order by its ID.
+// This is useful for checking if an order has been filled (partially or completely).
+func QueryOrder(ctx context.Context, clob *polymarket_sdk.ClobClient, orderID string) (*QueryOrderResult, error) {
+	if clob == nil {
+		return nil, fmt.Errorf("clob client is nil")
+	}
+	if orderID == "" {
+		return nil, fmt.Errorf("order id is required")
+	}
+
+	raw, err := clob.GetOrder(orderID)
+	if err != nil {
+		return nil, fmt.Errorf("get order %s: %w", orderID, err)
+	}
+
+	// The SDK returns interface{}, we need to type assert to map
+	orderMap, ok := raw.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("unexpected response type for order %s: %T", orderID, raw)
+	}
+
+	result := &QueryOrderResult{
+		OrderID: orderID,
+		Status:  OrderStatusUnknown,
+	}
+
+	// Parse status
+	if status, ok := orderMap["status"].(string); ok {
+		result.Status = OrderStatus(status)
+	}
+
+	// Parse original size
+	if origSize, ok := orderMap["original_size"].(string); ok {
+		if v, err := strconv.ParseFloat(origSize, 64); err == nil {
+			result.OriginalSize = v
+		}
+	}
+
+	// Parse size matched (filled amount)
+	if sizeMatched, ok := orderMap["size_matched"].(string); ok {
+		if v, err := strconv.ParseFloat(sizeMatched, 64); err == nil {
+			result.SizeMatched = v
+		}
+	}
+
+	// Parse price
+	if price, ok := orderMap["price"].(string); ok {
+		if v, err := strconv.ParseFloat(price, 64); err == nil {
+			result.Price = v
+		}
+	}
+
+	// Parse side
+	if side, ok := orderMap["side"].(string); ok {
+		result.Side = side
+	}
+
+	// Parse asset (token ID)
+	if asset, ok := orderMap["asset_id"].(string); ok {
+		result.TokenID = asset
+	}
+
+	// Determine fill status
+	result.IsFilled = result.Status == OrderStatusMatched
+	result.IsLive = result.Status == OrderStatusLive
+	result.IsPartialFill = result.SizeMatched > 0 && result.SizeMatched < result.OriginalSize
+
+	return result, nil
+}
+
+// GetOrderIDFromResult extracts the order ID from a PlaceOrder result.
+// For GTC/GTD orders, this ID can be used with QueryOrder to check fulfillment status.
+func GetOrderIDFromResult(result *OrderResult) (string, error) {
+	if result == nil || result.Raw == nil {
+		return "", fmt.Errorf("nil result")
+	}
+
+	// The response from PostOrder is stored in Raw.Response
+	resp := result.Raw.Response
+	if resp == nil {
+		return "", fmt.Errorf("nil response in result")
+	}
+
+	// Try to extract order ID from the response
+	respMap, ok := resp.(map[string]interface{})
+	if !ok {
+		return "", fmt.Errorf("unexpected response type: %T", resp)
+	}
+
+	// Polymarket API typically returns "orderID" or "id" in the response
+	if orderID, ok := respMap["orderID"].(string); ok && orderID != "" {
+		return orderID, nil
+	}
+	if orderID, ok := respMap["id"].(string); ok && orderID != "" {
+		return orderID, nil
+	}
+
+	return "", fmt.Errorf("order id not found in response")
 }
