@@ -46,10 +46,10 @@ func main() {
 		closeSecsBeforeExpiry   = flag.Int("close-secs-before-expiry", 90, "seconds before expiry to close")
 
 		// Rule toggles
-		enableRuleCross        = flag.Bool("rule-cross", true, "enable cross rule")
+		enableRuleCross        = flag.Bool("rule-cross", false, "enable cross rule")
 		enableRuleExtreme      = flag.Bool("rule-extreme", true, "enable extreme rule")
 		enableRuleCheap        = flag.Bool("rule-cheap", true, "enable cheap rule")
-		enableRuleVWSharpeJump = flag.Bool("rule-vwsharpe-jump", true, "enable vwsharpe jump rule")
+		enableRuleVWSharpeJump = flag.Bool("rule-vwsharpe-jump", false, "enable vwsharpe jump rule")
 		enableRuleCloseDiff    = flag.Bool("rule-close-diff", false, "enable diff flip close rule")
 	)
 	flag.Parse()

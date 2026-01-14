@@ -51,6 +51,9 @@ type Config struct {
 
 	// Close Rule: Near Expiry
 	CloseSecondsBeforeExpiry time.Duration
+
+	// Close Rule: Max Loss
+	CloseMaxLossThreshold float64 // if pnl percentage < -this, don't close (e.g., 0.7 for 70%)
 }
 
 // DefaultConfig returns the default trading strategy configuration
@@ -69,7 +72,7 @@ func DefaultConfig() Config {
 		EnableRuleCross: true,
 		OpenDiffCross:   0.9,
 		OpenPriceMin1:   0.5,
-		OpenPriceMax1:   0.99,
+		OpenPriceMax1:   0.9,
 
 		// Open Rule: Extreme
 		EnableRuleExtreme: true,
@@ -86,10 +89,10 @@ func DefaultConfig() Config {
 
 		// Open Rule: VWSharpe Jump
 		EnableRuleVWSharpeJump:  true,
-		OpenVWSharpeJumpDiffMin: 0.8,
-		OpenVWSharpeJumpMin:     0.01,
-		OpenPriceMin4:           0.5,
-		OpenPriceMax4:           0.95,
+		OpenVWSharpeJumpDiffMin: 0.5,
+		OpenVWSharpeJumpMin:     0.2,
+		OpenPriceMin4:           0.1,
+		OpenPriceMax4:           0.52,
 
 		// Time constraints
 		OpenSecondsBeforeExpiry: 180 * time.Second,
@@ -103,5 +106,8 @@ func DefaultConfig() Config {
 
 		// Close Rule: Near Expiry
 		CloseSecondsBeforeExpiry: 180 * time.Second,
+
+		// Close Rule: Max Loss
+		CloseMaxLossThreshold: 0.7, // 70% loss
 	}
 }

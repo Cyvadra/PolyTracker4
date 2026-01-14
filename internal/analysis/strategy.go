@@ -51,6 +51,15 @@ func ShouldClosePosition(pos Position, curr Snapshot, cfg Config) (string, bool)
 		return reason, true
 	}
 
+	// Max loss check: if already losing greatly, don't close (wait for recovery)
+	markPrice := GetMarkPrice(curr, pos.Side)
+	if pos.OpenFillPrice > 0 {
+		pnlFrac := (markPrice - pos.OpenFillPrice) / pos.OpenFillPrice
+		if pnlFrac < -cfg.CloseMaxLossThreshold {
+			return "skip_close: already losing greatly", false
+		}
+	}
+
 	// Diff flip rule
 	if cfg.EnableRuleCloseDiffFlip {
 		if reason, shouldClose := CloseRuleDiffFlip(pos, curr, cfg); shouldClose {

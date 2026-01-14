@@ -20,6 +20,7 @@ import argparse
 import csv
 import dataclasses
 import json
+import itertools
 import math
 import os
 import re
@@ -39,7 +40,7 @@ DEFAULT_DB_PATH = "monitor.sqlite"
 OUTPUT_DIR = "output"
 
 # Backtest account
-INITIAL_CASH_USD = 1000.0
+INITIAL_CASH_USD = 100.0
 POSITION_NOTIONAL_USD = 10.0  # fixed spend per position (premium paid)
 SLIPPAGE = 0.0  # applies on both open and close
 
@@ -48,10 +49,10 @@ IGNORE_IF_PRICE_ZERO_OR_NAN = True
 IGNORE_IF_VWSHARPE_NAN = True
 
 # Open thresholds
-ENABLE_RULE_CROSS = True
+ENABLE_RULE_CROSS = False
 OPEN_DIFF_CROSS = 0.9  # crossing threshold
-OPEN_PRICE_MIN_1 = 0.5
-OPEN_PRICE_MAX_1 = 0.99
+OPEN_PRICE_MIN_1 = 0.4
+OPEN_PRICE_MAX_1 = 0.8
 
 ENABLE_RULE_EXTREME = True
 OPEN_DIFF_EXTREME = 0.9
@@ -64,11 +65,11 @@ OPEN_VWSHARPE_THRED_CHEAP = 1.5
 OPEN_PRICE_MIN_3 = 0.01
 OPEN_PRICE_MAX_3 = 0.05
 
-ENABLE_RULE_VWSHARPE_JUMP = True
-OPEN_VWSHARPE_JUMP_DIFF_MIN = 0.8
-OPEN_VWSHARPE_JUMP_MIN = 0.01  # vw_sharpe_side_current - vw_sharpe_side_prev > this
-OPEN_PRICE_MIN_4 = 0.5
-OPEN_PRICE_MAX_4 = 0.95
+ENABLE_RULE_VWSHARPE_JUMP = False
+OPEN_VWSHARPE_JUMP_DIFF_MIN = 0.5
+OPEN_VWSHARPE_JUMP_MIN = 0.2  # vw_sharpe_side_current - vw_sharpe_side_prev > this
+OPEN_PRICE_MIN_4 = 0.1
+OPEN_PRICE_MAX_4 = 0.52
 OPEN_SECONDS_BEFORE_EXPIRY = 240  # don't open if less than this many seconds to expiry
 
 # Close thresholds
@@ -491,8 +492,12 @@ def get_mark_price_end_of_event(snapshot: Snapshot, side: str) -> float:
         else:
             return 0.0
 
+_SILENT_LOG = False
+
+
 def log(msg: str) -> None:
-    print(msg, flush=True)
+    if not _SILENT_LOG:
+        print(msg, flush=True)
 
 
 def run_backtest(
@@ -725,17 +730,27 @@ def summarize(*, trades: List[Trade], equity: List[Dict[str, Any]]) -> Dict[str,
             dd = (v - peak) / peak
             max_dd = min(max_dd, dd)
 
+    # pnl statistics
+    pnl_std = 0.0
+    if len(pnls) > 0:
+        avg_pnl = sum(pnls) / len(pnls)
+        var_pnl = sum((x - avg_pnl) ** 2 for x in pnls) / len(pnls)
+        pnl_std = math.sqrt(var_pnl)
+
+    total_pnl = sum(pnls) if trades else 0.0
+
     return {
         "trades": len(trades),
         "wins": len(wins),
         "losses": len(losses),
         "win_rate": (len(wins) / len(trades)) if trades else 0.0,
-        "total_pnl": sum(pnls) if trades else 0.0,
-        "avg_pnl": (sum(pnls) / len(pnls)) if pnls else 0.0,
+        "total_pnl": total_pnl,
+        "avg_pnl": (total_pnl / len(pnls)) if pnls else 0.0,
         "start_nav": start_nav,
         "end_nav": end_nav,
         "return_pct": ((end_nav - start_nav) / start_nav) if (is_valid_number(start_nav) and start_nav != 0) else float("nan"),
         "max_drawdown_pct": max_dd,
+        "pnl_over_std": (total_pnl / pnl_std) if pnl_std > 0 else 0.0,
     }
 
 
@@ -839,11 +854,117 @@ def plot_results(output_dir: str, equity: List[Dict[str, Any]], trades: List[Tra
 # =========================
 
 
+def optimize_rules(snapshots: List[Snapshot], initial_cash: float):
+    """
+    Separately test four rules for best params by grid searching.
+    Uses pnl_over_std as the primary metric.
+    """
+    global _SILENT_LOG
+    global ENABLE_RULE_CROSS, ENABLE_RULE_EXTREME, ENABLE_RULE_CHEAP, ENABLE_RULE_VWSHARPE_JUMP
+    global OPEN_DIFF_CROSS, OPEN_PRICE_MIN_1, OPEN_PRICE_MAX_1
+    global OPEN_DIFF_EXTREME, OPEN_DIFF_BASE, OPEN_PRICE_MIN_2, OPEN_PRICE_MAX_2
+    global OPEN_VWSHARPE_THRED_CHEAP, OPEN_PRICE_MIN_3, OPEN_PRICE_MAX_3
+    global OPEN_VWSHARPE_JUMP_DIFF_MIN, OPEN_VWSHARPE_JUMP_MIN, OPEN_PRICE_MIN_4, OPEN_PRICE_MAX_4
+    global CLOSE_SIDE_VWSHARPE_DROP_FRAC
+
+    rules_to_test = [
+        ("CROSS", "ENABLE_RULE_CROSS"),
+        ("EXTREME", "ENABLE_RULE_EXTREME"),
+        ("CHEAP", "ENABLE_RULE_CHEAP"),
+        ("JUMP", "ENABLE_RULE_VWSHARPE_JUMP"),
+    ]
+
+    all_best = {}
+
+    for rule_name, rule_toggle in rules_to_test:
+        print(f"\n>>> Optimizing Rule: {rule_name} <<<", flush=True)
+        best_score = -float("inf")
+        best_params = {}
+
+        # Reset all rules to False, enable only current
+        ENABLE_RULE_CROSS = False
+        ENABLE_RULE_EXTREME = False
+        ENABLE_RULE_CHEAP = False
+        ENABLE_RULE_VWSHARPE_JUMP = False
+        globals()[rule_toggle] = True
+
+        # Define grid
+        if rule_name == "CROSS":
+            grid = {
+                "OPEN_DIFF_CROSS": [0.5, 0.7, 0.9, 1.1, 1.3],
+                "OPEN_PRICE_MIN_1": [0.1, 0.3, 0.5],
+                "OPEN_PRICE_MAX_1": [0.7, 0.8, 0.9],
+            }
+        elif rule_name == "EXTREME":
+            grid = {
+                "OPEN_DIFF_EXTREME": [0.5, 0.7, 0.9, 1.1, 1.3],
+                "OPEN_DIFF_BASE": [0.5, 0.7, 0.9, 1.1, 1.3],
+                "OPEN_PRICE_MIN_2": [0.01, 0.05, 0.1],
+                "OPEN_PRICE_MAX_2": [0.85, 0.9, 0.95],
+            }
+        elif rule_name == "CHEAP":
+            grid = {
+                "OPEN_VWSHARPE_THRED_CHEAP": [1.0, 1.5, 2.0, 2.5, 3.0],
+                "OPEN_PRICE_MIN_3": [0.01, 0.03, 0.05],
+                "OPEN_PRICE_MAX_3": [0.05, 0.1, 0.2],
+            }
+        else:  # JUMP
+            grid = {
+                "OPEN_VWSHARPE_JUMP_DIFF_MIN": [0.3, 0.5, 0.7, 0.9],
+                "OPEN_VWSHARPE_JUMP_MIN": [0.1, 0.2, 0.3, 0.4],
+                "OPEN_PRICE_MIN_4": [0.05, 0.1, 0.2],
+                "OPEN_PRICE_MAX_4": [0.4, 0.5, 0.6],
+            }
+
+        # Add common close optimization
+        grid["CLOSE_SIDE_VWSHARPE_DROP_FRAC"] = [0.1, 0.2, 0.3]
+
+        keys = list(grid.keys())
+        values = list(grid.values())
+        combinations = list(itertools.product(*values))
+
+        _SILENT_LOG = True
+        for i, combo in enumerate(combinations):
+            params = dict(zip(keys, combo))
+            for k, v in params.items():
+                globals()[k] = v
+
+            _, _, summary = run_backtest(snapshots, initial_cash=initial_cash)
+            
+            # Use pnl_over_std, but require a minimum number of trades
+            score = summary.get("pnl_over_std", 0.0)
+            trades_count = summary.get("trades", 0)
+            
+            if trades_count >= 5 and score > best_score:
+                best_score = score
+                best_params = {**params, "summary": summary}
+            
+            if (i + 1) % 50 == 0:
+                print(f"  Progress: {i+1}/{len(combinations)}...", flush=True)
+
+        _SILENT_LOG = False
+        if best_params:
+            print(f"  BEST {rule_name}: score={best_score:.4f} trades={best_params['summary']['trades']}")
+            print(f"  Params: { {k:v for k,v in best_params.items() if k != 'summary'} }")
+            all_best[rule_name] = best_params
+        else:
+            print(f"  No valid params found for {rule_name} (min 5 trades required)")
+
+    print("\n" + "="*40)
+    print("FINAL OPTIMIZATION SUMMARY")
+    print("="*40)
+    for rule, data in all_best.items():
+        s = data["summary"]
+        print(f"Rule {rule:8s}: score={data['summary']['pnl_over_std']:.4f}, trades={s['trades']}, win_rate={s['win_rate']:.2%}, total_pnl={s['total_pnl']:.2f}")
+    print("="*40)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Backtest monitor.sqlite snapshots with vwsharpe-based rules.")
     p.add_argument("--db", default=DEFAULT_DB_PATH, help="Path to monitor.sqlite (default: monitor.sqlite)")
     p.add_argument("--out", default=OUTPUT_DIR, help="Output directory (default: output)")
     p.add_argument("--cash", type=float, default=INITIAL_CASH_USD, help="Initial cash (USD)")
+    p.add_argument("--optimize", action="store_true", help="Run parameter optimization for each rule")
     args = p.parse_args(argv)
 
     db_path = os.path.abspath(args.db)
@@ -862,6 +983,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if snapshots:
         log(f"[INFO] first={snapshots[0].created_at.isoformat()} slug={snapshots[0].slug_name}")
         log(f"[INFO] last ={snapshots[-1].created_at.isoformat()} slug={snapshots[-1].slug_name}")
+
+    if args.optimize:
+        optimize_rules(snapshots, initial_cash=float(args.cash))
+        return 0
 
     trades, equity, summary = run_backtest(snapshots, initial_cash=float(args.cash))
 
