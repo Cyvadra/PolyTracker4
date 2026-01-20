@@ -35,21 +35,22 @@ func main() {
 		positionNotional = flag.Float64("position-size", 5.0, "position notional size in USD")
 		slippage         = flag.Float64("slippage", 0.01, "slippage for order fills")
 		envPath          = flag.String("env", ".env", "path to .env file for trading credentials")
+		paramsPath       = flag.String("params", "params.yaml", "path to strategy params YAML file")
 
 		// Trading strategy thresholds (override defaults)
-		openDiffCross           = flag.Float64("open-diff-cross", 0.9, "vwsharpe diff threshold for cross rule")
-		openDiffExtreme         = flag.Float64("open-diff-extreme", 0.9, "vwsharpe diff threshold for extreme rule")
-		openDiffBase            = flag.Float64("open-diff-base", 0.9, "vwsharpe threshold on the side for extreme rule")
+		openDiffCross           = flag.Float64("open-diff-cross", 1.3, "vwsharpe diff threshold for cross rule")
+		openDiffExtreme         = flag.Float64("open-diff-extreme", 1.3, "vwsharpe diff threshold for extreme rule")
+		openDiffBase            = flag.Float64("open-diff-base", 0.7, "vwsharpe threshold on the side for extreme rule")
 		openVWSharpeThreshCheap = flag.Float64("open-vwsharpe-cheap", 1.5, "vwsharpe threshold for cheap rule")
-		closeVWSharpeDrop       = flag.Float64("close-vwsharpe-drop", 0.2, "fractional drop to trigger close")
-		openSecsBeforeExpiry    = flag.Int("open-secs-before-expiry", 150, "seconds before expiry to stop opening")
-		closeSecsBeforeExpiry   = flag.Int("close-secs-before-expiry", 90, "seconds before expiry to close")
+		closeVWSharpeDrop       = flag.Float64("close-vwsharpe-drop", 0.1, "fractional drop to trigger close")
+		openSecsBeforeExpiry    = flag.Int("open-secs-before-expiry", 240, "seconds before expiry to stop opening")
+		closeSecsBeforeExpiry   = flag.Int("close-secs-before-expiry", 100, "seconds before expiry to close")
 
 		// Rule toggles
-		enableRuleCross        = flag.Bool("rule-cross", false, "enable cross rule")
+		enableRuleCross        = flag.Bool("rule-cross", true, "enable cross rule")
 		enableRuleExtreme      = flag.Bool("rule-extreme", true, "enable extreme rule")
 		enableRuleCheap        = flag.Bool("rule-cheap", true, "enable cheap rule")
-		enableRuleVWSharpeJump = flag.Bool("rule-vwsharpe-jump", false, "enable vwsharpe jump rule")
+		enableRuleVWSharpeJump = flag.Bool("rule-vwsharpe-jump", true, "enable vwsharpe jump rule")
 		enableRuleCloseDiff    = flag.Bool("rule-close-diff", false, "enable diff flip close rule")
 	)
 	flag.Parse()
@@ -62,22 +63,65 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	// Build trading config
-	tradingCfg := analysis.DefaultConfig()
+	// Build trading config (start with defaults or load from file)
+	var tradingCfg analysis.Config
+	if _, err := os.Stat(*paramsPath); err == nil {
+		slog.Info("loading strategy params from file", "path", *paramsPath)
+		var loadErr error
+		tradingCfg, loadErr = analysis.LoadConfig(*paramsPath)
+		if loadErr != nil {
+			slog.Warn("failed to load params from file, using defaults", "err", loadErr)
+			tradingCfg = analysis.DefaultConfig()
+		}
+	} else {
+		tradingCfg = analysis.DefaultConfig()
+	}
+
+	// Override with flags if explicitly set (simple check: if flag value differs from DefaultConfig)
+	// Note: In Go flag package, there isn't a direct way to see if a flag was *explicitly* set.
+	// We'll just apply flags as overrides.
 	tradingCfg.PositionNotionalUSD = *positionNotional
 	tradingCfg.Slippage = *slippage
-	tradingCfg.OpenDiffCross = *openDiffCross
-	tradingCfg.OpenDiffExtreme = *openDiffExtreme
-	tradingCfg.OpenDiffBase = *openDiffBase
-	tradingCfg.OpenVWSharpeThreshCheap = *openVWSharpeThreshCheap
-	tradingCfg.CloseSideVWSharpeDropFrac = *closeVWSharpeDrop
-	tradingCfg.OpenSecondsBeforeExpiry = time.Duration(*openSecsBeforeExpiry) * time.Second
-	tradingCfg.CloseSecondsBeforeExpiry = time.Duration(*closeSecsBeforeExpiry) * time.Second
-	tradingCfg.EnableRuleCross = *enableRuleCross
-	tradingCfg.EnableRuleExtreme = *enableRuleExtreme
-	tradingCfg.EnableRuleCheap = *enableRuleCheap
-	tradingCfg.EnableRuleVWSharpeJump = *enableRuleVWSharpeJump
-	tradingCfg.EnableRuleCloseDiffFlip = *enableRuleCloseDiff
+
+	// Only override if the flag value is different from DefaultConfig's default,
+	// OR if the user expects flags to ALWAYS override.
+	// For simplicity, let's just apply all flags. This means flags take precedence over YAML.
+	if isFlagPassed("open-diff-cross") {
+		tradingCfg.OpenDiffCross = *openDiffCross
+	}
+	if isFlagPassed("open-diff-extreme") {
+		tradingCfg.OpenDiffExtreme = *openDiffExtreme
+	}
+	if isFlagPassed("open-diff-base") {
+		tradingCfg.OpenDiffBase = *openDiffBase
+	}
+	if isFlagPassed("open-vwsharpe-cheap") {
+		tradingCfg.OpenVWSharpeThreshCheap = *openVWSharpeThreshCheap
+	}
+	if isFlagPassed("close-vwsharpe-drop") {
+		tradingCfg.CloseSideVWSharpeDropFrac = *closeVWSharpeDrop
+	}
+	if isFlagPassed("open-secs-before-expiry") {
+		tradingCfg.OpenSecondsBeforeExpiry = time.Duration(*openSecsBeforeExpiry) * time.Second
+	}
+	if isFlagPassed("close-secs-before-expiry") {
+		tradingCfg.CloseSecondsBeforeExpiry = time.Duration(*closeSecsBeforeExpiry) * time.Second
+	}
+	if isFlagPassed("rule-cross") {
+		tradingCfg.EnableRuleCross = *enableRuleCross
+	}
+	if isFlagPassed("rule-extreme") {
+		tradingCfg.EnableRuleExtreme = *enableRuleExtreme
+	}
+	if isFlagPassed("rule-cheap") {
+		tradingCfg.EnableRuleCheap = *enableRuleCheap
+	}
+	if isFlagPassed("rule-vwsharpe-jump") {
+		tradingCfg.EnableRuleVWSharpeJump = *enableRuleVWSharpeJump
+	}
+	if isFlagPassed("rule-close-diff") {
+		tradingCfg.EnableRuleCloseDiffFlip = *enableRuleCloseDiff
+	}
 
 	// Initialize trading session if trading is enabled
 	var trader *analysis.LiveTrader
@@ -135,4 +179,14 @@ func main() {
 			"hasOpenPosition", summary.HasOpen,
 		)
 	}
+}
+
+func isFlagPassed(name string) bool {
+	found := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
 }

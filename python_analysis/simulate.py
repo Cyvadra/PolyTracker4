@@ -40,7 +40,7 @@ DEFAULT_DB_PATH = "monitor.sqlite"
 OUTPUT_DIR = "output"
 
 # Backtest account
-INITIAL_CASH_USD = 100.0
+INITIAL_CASH_USD = 1000.0
 POSITION_NOTIONAL_USD = 10.0  # fixed spend per position (premium paid)
 SLIPPAGE = 0.0  # applies on both open and close
 
@@ -49,33 +49,33 @@ IGNORE_IF_PRICE_ZERO_OR_NAN = True
 IGNORE_IF_VWSHARPE_NAN = True
 
 # Open thresholds
-ENABLE_RULE_CROSS = False
-OPEN_DIFF_CROSS = 0.9  # crossing threshold
-OPEN_PRICE_MIN_1 = 0.4
-OPEN_PRICE_MAX_1 = 0.8
+ENABLE_RULE_CROSS = True
+OPEN_DIFF_CROSS = 1.3  # crossing threshold
+OPEN_PRICE_MIN_1 = 0.3
+OPEN_PRICE_MAX_1 = 0.9
 
 ENABLE_RULE_EXTREME = True
-OPEN_DIFF_EXTREME = 0.9
-OPEN_DIFF_BASE=0.9
+OPEN_DIFF_EXTREME = 1.3
+OPEN_DIFF_BASE=0.7
 OPEN_PRICE_MIN_2 = 0.01
-OPEN_PRICE_MAX_2 = 0.9
+OPEN_PRICE_MAX_2 = 0.95
 
 ENABLE_RULE_CHEAP = True
 OPEN_VWSHARPE_THRED_CHEAP = 1.5
-OPEN_PRICE_MIN_3 = 0.01
-OPEN_PRICE_MAX_3 = 0.05
+OPEN_PRICE_MIN_3 = 0.05
+OPEN_PRICE_MAX_3 = 0.2
 
-ENABLE_RULE_VWSHARPE_JUMP = False
-OPEN_VWSHARPE_JUMP_DIFF_MIN = 0.5
-OPEN_VWSHARPE_JUMP_MIN = 0.2  # vw_sharpe_side_current - vw_sharpe_side_prev > this
-OPEN_PRICE_MIN_4 = 0.1
-OPEN_PRICE_MAX_4 = 0.52
+ENABLE_RULE_VWSHARPE_JUMP = True
+OPEN_VWSHARPE_JUMP_DIFF_MIN = 0.9
+OPEN_VWSHARPE_JUMP_MIN = 0.4  # vw_sharpe_side_current - vw_sharpe_side_prev > this
+OPEN_PRICE_MIN_4 = 0.2
+OPEN_PRICE_MAX_4 = 0.6
 OPEN_SECONDS_BEFORE_EXPIRY = 240  # don't open if less than this many seconds to expiry
 
 # Close thresholds
 ENABLE_RULE_CLOSE_DIFF_FLIP = False
 CLOSE_DIFF_FLIP = 0.05  # if diff crosses against your side (strict sign check around 0)
-CLOSE_SIDE_VWSHARPE_DROP_FRAC = 0.2  # 100*this% drop vs open vw_sharpe on holding side
+CLOSE_SIDE_VWSHARPE_DROP_FRAC = 0.1  # 100*this% drop vs open vw_sharpe on holding side
 CLOSE_SECONDS_BEFORE_EXPIRY = 100
 
 # Plotting

@@ -1,0 +1,47 @@
+# Polymarket Trading Strategy Parameters
+# These values match the optimized parameters from simulate.py
+
+position_notional_usd: 6.0
+slippage: 0.01
+
+# Data hygiene
+ignore_if_price_zero_or_nan: true
+ignore_if_vwsharpe_nan: true
+
+# Open Rule: Cross
+enable_rule_cross: true
+open_diff_cross: 1.3
+open_price_min_1: 0.3
+open_price_max_1: 0.9
+
+# Open Rule: Extreme
+enable_rule_extreme: true
+open_diff_extreme: 1.3
+open_diff_base: 0.7
+open_price_min_2: 0.01
+open_price_max_2: 0.95
+
+# Open Rule: Cheap
+enable_rule_cheap: true
+open_vwsharpe_thresh_cheap: 1.5
+open_price_min_3: 0.05
+open_price_max_3: 0.2
+
+# Open Rule: VWSharpe Jump
+enable_rule_vwsharpe_jump: true
+open_vwsharpe_jump_diff_min: 0.9
+open_vwsharpe_jump_min: 0.4
+open_price_min_4: 0.2
+open_price_max_4: 0.6
+
+# Time constraints (in nanoseconds, e.g., 240s = 240000000000)
+# Note: YAML unmarshal into time.Duration expects nanoseconds or a duration string if the library supports it.
+# gopkg.in/yaml.v3 supports duration strings like "240s".
+open_seconds_before_expiry: 240s
+
+# Close Rules
+enable_rule_close_diff_flip: false
+close_diff_flip: 0.05
+close_side_vwsharpe_drop_frac: 0.1
+close_seconds_before_expiry: 100s
+close_max_loss_threshold: 0.7
