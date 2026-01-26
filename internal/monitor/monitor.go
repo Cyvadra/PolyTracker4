@@ -61,7 +61,7 @@ type Config struct {
 	WalletAddress string // Wallet address for position management
 }
 
-func resolveSlug(input string, now time.Time) string {
+func ResolveSlug(input string, now time.Time) string {
 	s := strings.TrimSpace(strings.ToLower(input))
 	if s == "" {
 		return input
@@ -106,7 +106,7 @@ func parseSlugStart(slug string) (int64, bool) {
 func advanceSlug(currentSlug, baseSlug string) string {
 	prefix, startTs, ok := splitSlugTimestamp(currentSlug)
 	if !ok {
-		return resolveSlug(baseSlug, time.Now())
+		return ResolveSlug(baseSlug, time.Now())
 	}
 	const step = int64(15 * 60)
 	return fmt.Sprintf("%s-%d", prefix, startTs+step)
@@ -161,7 +161,7 @@ func Run(ctx context.Context, cfg Config) error {
 	})
 
 	slugBase := cfg.Slug
-	slug := resolveSlug(slugBase, time.Now())
+	slug := ResolveSlug(slugBase, time.Now())
 	for {
 		startTs, ok := parseSlugStart(slug)
 		if !ok {

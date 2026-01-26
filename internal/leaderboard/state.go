@@ -197,4 +197,3 @@ func fingerprintLocked(byOutcome map[int]map[string]*Holder) string {
 	sum := sha256.Sum256([]byte(strings.Join(rows, "\n")))
 	return hex.EncodeToString(sum[:])
 }
-

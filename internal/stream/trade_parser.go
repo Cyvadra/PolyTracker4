@@ -22,19 +22,20 @@ func ParseTradeEvent(raw []byte) (ev leaderboard.TradeEvent, ok bool) {
 		return leaderboard.TradeEvent{}, false
 	}
 
-	// Some payloads wrap fields under "data".
-	if data, ok2 := m["data"].(map[string]any); ok2 && data != nil {
-		// Prefer inner map, but keep outer for type hints.
-		if _, has := data["type"]; !has {
-			if t, ok3 := m["type"]; ok3 {
-				data["type"] = t
-			}
-		}
-		m = data
+	// Some payloads wrap fields under "data" or "payload".
+	if inner, ok2 := m["data"].(map[string]any); ok2 && inner != nil {
+		m = inner
+	} else if inner, ok2 := m["payload"].(map[string]any); ok2 && inner != nil {
+		m = inner
 	}
 
 	typ := strings.ToLower(getString(m, "type", "event", "event_type"))
-	if typ != "" && typ != "trade" && typ != "match" {
+	if typ == "" {
+		// Try root if not in inner
+		typ = strings.ToLower(getString(msg.(map[string]any), "type", "event", "event_type"))
+	}
+
+	if typ != "" && typ != "trade" && typ != "match" && typ != "orders_matched" {
 		return leaderboard.TradeEvent{}, false
 	}
 
@@ -166,4 +167,3 @@ func getInt64(m map[string]any, keys ...string) int64 {
 	}
 	return 0
 }
-

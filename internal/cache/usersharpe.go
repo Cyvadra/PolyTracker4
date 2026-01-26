@@ -74,7 +74,7 @@ func (c *UserSharpeCache) GetOrFetchBatch(
 	if len(misses) == 0 {
 		return out, nil
 	}
-	slog.Info("user sharpe cache miss", "misses", len(misses))
+	// slog.Info("user sharpe cache miss", "misses", len(misses))
 
 	// Fetch with bounded concurrency.
 	const workers = 8
@@ -162,4 +162,3 @@ func (c *UserSharpeCache) GetOrFetchBatch(
 
 	return out, nil
 }
-
