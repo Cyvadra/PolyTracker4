@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -17,11 +18,10 @@ const (
 	defaultWSURL        = "wss://ws-subscriptions-clob.polymarket.com"
 	defaultPingInterval = 10 * time.Second
 	defaultBufferSize   = 32
+	reconnectInterval   = 2 * time.Second
 )
 
 // Credentials holds keys that the websocket API can require.
-// Market channel subscriptions do not strictly need auth, but keeping them here
-// makes it easy to extend to the user channel later.
 type Credentials struct {
 	APIKey     string
 	Secret     string
@@ -31,7 +31,6 @@ type Credentials struct {
 // Config carries initialization arguments for a market websocket client.
 type Config struct {
 	// AssetIDs are the token IDs whose book updates should be delivered.
-	// At least one ID is required.
 	AssetIDs []string
 
 	// WSURL overrides the default websocket endpoint.
@@ -56,7 +55,7 @@ type MarketChannelMessage struct {
 	Type string
 }
 
-// MarketClient manages a websocket connection to the market channel.
+// MarketClient manages a websocket connection to the market channel with auto-reconnect.
 type MarketClient struct {
 	mu       sync.Mutex
 	cfg      Config
@@ -65,9 +64,7 @@ type MarketClient struct {
 	cancel   context.CancelFunc
 }
 
-// Init connects to the websocket endpoint and subscribes to the configured token(s).
-// The provided context can be used to cancel the startup, though the client owns
-// the connection lifetime once Init succeeds.
+// Init initializes the client and starts the background connection manager.
 func (c *MarketClient) Init(ctx context.Context, cfg Config) error {
 	if len(cfg.AssetIDs) == 0 {
 		return errors.New("at least one asset ID is required")
@@ -83,33 +80,98 @@ func (c *MarketClient) Init(ctx context.Context, cfg Config) error {
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.conn != nil {
+	if c.cancel != nil {
+		c.mu.Unlock()
 		return errors.New("market client already initialized")
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
-	conn, _, err := websocket.Dial(ctx, strings.TrimRight(cfg.WSURL, "/")+"/ws/market", nil)
-	if err != nil {
-		cancel()
-		return fmt.Errorf("dial websocket: %w", err)
-	}
-
-	c.conn = conn
-	c.cancel = cancel
 	c.cfg = cfg
 	c.messages = make(chan MarketChannelMessage, cfg.MessageBuffer)
 
-	if err := c.sendInitialSubscribe(ctx); err != nil {
-		c.closeLocked(ctx)
+	// Create a cancelable context for the client's internal loops
+	internalCtx, cancel := context.WithCancel(ctx)
+	c.cancel = cancel
+	c.mu.Unlock()
+
+	// Start the background manager that handles reconnection
+	go c.manager(internalCtx)
+
+	return nil
+}
+
+// manager handles the lifecycle of the websocket connection.
+func (c *MarketClient) manager(ctx context.Context) {
+	defer func() {
+		c.mu.Lock()
+		if c.messages != nil {
+			close(c.messages)
+			c.messages = nil
+		}
+		c.mu.Unlock()
+	}()
+
+	for {
+		err := c.runOnce(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return // Context canceled, exit manager
+			}
+			slog.Warn("market websocket connection failed, retrying", "err", err, "assetIDs", c.cfg.AssetIDs)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(reconnectInterval):
+				continue
+			}
+		}
+		// If runOnce returns nil without ctx.Done, check if we should still be running
+		select {
+		case <-ctx.Done():
+			return
+		default:
+			// Unexpected return from runOnce without error, retry just in case
+			time.Sleep(reconnectInterval)
+		}
+	}
+}
+
+// runOnce attempts a single connection lifecycle.
+func (c *MarketClient) runOnce(ctx context.Context) error {
+	url := strings.TrimRight(c.cfg.WSURL, "/") + "/ws/market"
+	conn, _, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		return fmt.Errorf("dial: %w", err)
+	}
+	defer conn.Close(websocket.StatusAbnormalClosure, "reconnecting")
+
+	c.mu.Lock()
+	c.conn = conn
+	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		if c.conn == conn {
+			c.conn = nil
+		}
+		c.mu.Unlock()
+	}()
+
+	if err := c.sendInitialSubscribe(ctx, conn); err != nil {
 		return fmt.Errorf("initial subscribe: %w", err)
 	}
 
-	go c.readLoop(ctx)
-	go c.pingLoop(ctx)
+	slog.Info("market websocket connected", "assetIDs", c.cfg.AssetIDs)
 
-	return nil
+	errChan := make(chan error, 2)
+	go func() { errChan <- c.readLoop(ctx, conn) }()
+	go func() { errChan <- c.pingLoop(ctx, conn) }()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-errChan:
+		return err
+	}
 }
 
 // Messages exposes a channel that yields each incoming websocket payload.
@@ -135,11 +197,12 @@ func (c *MarketClient) Close(ctx context.Context) error {
 	defer c.mu.Unlock()
 	if c.cancel != nil {
 		c.cancel()
+		c.cancel = nil
 	}
-	return c.closeLocked(ctx)
+	return nil
 }
 
-func (c *MarketClient) sendInitialSubscribe(ctx context.Context) error {
+func (c *MarketClient) sendInitialSubscribe(ctx context.Context, conn *websocket.Conn) error {
 	payload := map[string]any{
 		"assets_ids": c.cfg.AssetIDs,
 		"type":       "market",
@@ -147,7 +210,7 @@ func (c *MarketClient) sendInitialSubscribe(ctx context.Context) error {
 	if c.cfg.CustomFeatureEnabled {
 		payload["custom_feature_enabled"] = true
 	}
-	return wsjson.Write(ctx, c.conn, payload)
+	return wsjson.Write(ctx, conn, payload)
 }
 
 func (c *MarketClient) sendOperation(ctx context.Context, operation string, assetIDs []string) error {
@@ -155,9 +218,11 @@ func (c *MarketClient) sendOperation(ctx context.Context, operation string, asse
 		return errors.New("asset IDs are required for operation")
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.conn == nil {
-		return errors.New("connection is not initialized")
+	conn := c.conn
+	c.mu.Unlock()
+
+	if conn == nil {
+		return errors.New("connection is not established")
 	}
 	payload := map[string]any{
 		"assets_ids": assetIDs,
@@ -166,23 +231,14 @@ func (c *MarketClient) sendOperation(ctx context.Context, operation string, asse
 	if c.cfg.CustomFeatureEnabled {
 		payload["custom_feature_enabled"] = true
 	}
-	return wsjson.Write(ctx, c.conn, payload)
+	return wsjson.Write(ctx, conn, payload)
 }
 
-func (c *MarketClient) readLoop(ctx context.Context) {
-	defer func() {
-		c.mu.Lock()
-		if c.messages != nil {
-			close(c.messages)
-			c.messages = nil
-		}
-		c.mu.Unlock()
-	}()
-
+func (c *MarketClient) readLoop(ctx context.Context, conn *websocket.Conn) error {
 	for {
-		_, msg, err := c.conn.Read(ctx)
+		_, msg, err := conn.Read(ctx)
 		if err != nil {
-			return
+			return fmt.Errorf("read: %w", err)
 		}
 
 		var meta struct {
@@ -198,30 +254,23 @@ func (c *MarketClient) readLoop(ctx context.Context) {
 		select {
 		case c.messages <- payload:
 		case <-ctx.Done():
-			return
+			return ctx.Err()
 		}
 	}
 }
 
-func (c *MarketClient) pingLoop(ctx context.Context) {
+func (c *MarketClient) pingLoop(ctx context.Context, conn *websocket.Conn) error {
 	ticker := time.NewTicker(c.cfg.PingInterval)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return ctx.Err()
 		case <-ticker.C:
-			_ = c.conn.Ping(ctx)
+			if err := conn.Ping(ctx); err != nil {
+				return fmt.Errorf("ping: %w", err)
+			}
 		}
 	}
-}
-
-func (c *MarketClient) closeLocked(ctx context.Context) error {
-	if c.conn == nil {
-		return nil
-	}
-	err := c.conn.Close(websocket.StatusNormalClosure, "closing")
-	c.conn = nil
-	return err
 }
